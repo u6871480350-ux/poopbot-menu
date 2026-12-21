@@ -1,1 +1,117 @@
-<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>UNDISCOVERED VR</title></head><body><h1>UNDISCOVERED VR</h1><p>Game build is being prepared.</p></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#05090b">
+<title>UNDISCOVERED | VR Horror</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#05090b;color:#eafcff;font-family:Arial,Helvetica,sans-serif}canvas{display:block}#screen{position:fixed;inset:0;z-index:5;display:grid;place-items:center;background:radial-gradient(ellipse at center,#102126 0%,#05090b 72%);padding:22px;text-align:center}#card{max-width:560px;width:100%;border:1px solid #4b9297;background:#061114eF;padding:32px 24px;box-shadow:0 0 55px #1d737744}h1{font-size:clamp(38px,9vw,72px);letter-spacing:.16em;margin:8px 0;color:#d9ffff;text-shadow:0 0 22px #6ceeff}#sub{letter-spacing:.28em;color:#7baeb2;font-size:12px}#load{height:5px;background:#1a3034;margin:28px 0 12px;overflow:hidden}#bar{height:100%;width:0;background:#73f0ed;box-shadow:0 0 18px #73f0ed;transition:width .25s}button{border:1px solid #80e8e6;background:#0b292d;color:#eaffff;padding:15px 24px;font-weight:700;letter-spacing:.12em;cursor:pointer}button:disabled{opacity:.4}#hint{font-size:12px;color:#8caeb0;line-height:1.6;margin-top:20px}#error{color:#ff9a9a;font-size:12px;white-space:pre-wrap;margin-top:12px}#vignette{position:fixed;inset:0;pointer-events:none;z-index:2;box-shadow:inset 0 0 100px 28px #0009}#cross{position:fixed;left:50%;top:50%;z-index:3;color:#b9ffff;transform:translate(-50%,-50%);font-size:16px;pointer-events:none;opacity:.5}#vrslot{position:fixed;z-index:6;bottom:18px;left:50%;transform:translateX(-50%)}#vrslot button{font-size:11px;padding:12px 16px}#status{position:fixed;top:12px;left:12px;z-index:3;font-size:11px;letter-spacing:.12em;color:#a4d6d7;background:#06111499;padding:8px 10px;pointer-events:none}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<div id="screen"><div id="card"><div id="sub">A VR HORROR EXPERIENCE</div><h1>UNDISCOVERED</h1><div id="load"><div id="bar"></div></div><div id="loadtext">INITIALIZING FOREST...</div><p id="hint">Put on your headset. Use the VR button to enter immersive mode.<br>Grip a controller and move your hands to push yourself through the forest.</p><button id="start" disabled>LOADING...</button><div id="error"></div></div></div>
+<div id="vignette"></div><div id="cross">+</div><div id="status">DESKTOP MODE • WASD TO MOVE</div><div id="vrslot"></div>
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+const $=id=>document.getElementById(id);
+const screen=$('screen'),bar=$('bar'),loadtext=$('loadtext'),start=$('start'),errorBox=$('error');
+let scene,renderer,camera,rig,monster,flashlight,hudCanvas,hudCtx,hudTexture,hudPlane;
+let started=false,caught=false,vr=false,elapsed=0,lastTime=0,monsterSpeed=1.45;
+const keys={},prevHands=new Map(),controllers=[];
+const clock=new THREE.Clock();
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+
+function setLoad(p,t){bar.style.width=p+'%';loadtext.textContent=t}
+function makeTree(x,z,s=1){
+ const g=new THREE.Group();
+ const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.17*s,.25*s,2.6*s,5),new THREE.MeshStandardMaterial({color:0x282b25,roughness:1}));
+ trunk.position.y=1.3*s;g.add(trunk);
+ for(let i=0;i<3;i++){const crown=new THREE.Mesh(new THREE.ConeGeometry((1.25-i*.2)*s,2.1*s,5),new THREE.MeshStandardMaterial({color:i===0?0x172c27:0x203a31,roughness:1}));crown.position.y=(2.6+i*.72)*s;crown.rotation.y=i*.7;g.add(crown)}
+ g.position.set(x,0,z);scene.add(g);
+}
+function addRock(x,z,s){const m=new THREE.Mesh(new THREE.DodecahedronGeometry(s,0),new THREE.MeshStandardMaterial({color:0x202a29,roughness:1}));m.position.set(x,s*.55,z);m.scale.y=.7;scene.add(m)}
+function createMonster(){
+ monster=new THREE.Group();
+ const mat=new THREE.MeshStandardMaterial({color:0x050707,roughness:.95});
+ const body=new THREE.Mesh(new THREE.CapsuleGeometry(.48,1.1,4,7),mat);body.position.y=1.25;monster.add(body);
+ const head=new THREE.Mesh(new THREE.SphereGeometry(.48,8,7),mat);head.position.set(0,2.1,.05);head.scale.set(.9,1.05,.8);monster.add(head);
+ const eyeMat=new THREE.MeshBasicMaterial({color:0xff2525});
+ for(const x of [-.19,.19]){const eye=new THREE.Mesh(new THREE.SphereGeometry(.075,8,8),eyeMat);eye.position.set(x,2.18,-.35);monster.add(eye)}
+ for(const side of [-1,1]){const arm=new THREE.Mesh(new THREE.CapsuleGeometry(.14,.9,3,5),mat);arm.position.set(side*.55,1.25,-.08);arm.rotation.z=side*.45;monster.add(arm)}
+ monster.position.set(0,0,-18);scene.add(monster);
+}
+function makeHUD(){
+ hudCanvas=document.createElement('canvas');hudCanvas.width=512;hudCanvas.height=160;hudCtx=hudCanvas.getContext('2d');
+ hudTexture=new THREE.CanvasTexture(hudCanvas);
+ const mat=new THREE.MeshBasicMaterial({map:hudTexture,transparent:true,depthTest:false,depthWrite:false});
+ hudPlane=new THREE.Mesh(new THREE.PlaneGeometry(1.25,.39),mat);hudPlane.position.set(0,-.48,-1.65);camera.add(hudPlane);drawHUD('FIND THE WAY OUT','DON’T LET IT FIND YOU');
+}
+function drawHUD(a,b){
+ if(!hudCtx)return;hudCtx.clearRect(0,0,512,160);hudCtx.fillStyle='rgba(2,12,14,.72)';hudCtx.fillRect(0,0,512,160);hudCtx.strokeStyle='#76e5e2';hudCtx.lineWidth=3;hudCtx.strokeRect(3,3,506,154);hudCtx.fillStyle='#d9ffff';hudCtx.font='bold 30px Arial';hudCtx.fillText(a,22,62);hudCtx.fillStyle='#85bfc0';hudCtx.font='22px Arial';hudCtx.fillText(b,22,108);hudTexture.needsUpdate=true;
+}
+function init(){
+ scene=new THREE.Scene();scene.background=new THREE.Color(0x071012);scene.fog=new THREE.FogExp2(0x071012,.042);
+ camera=new THREE.PerspectiveCamera(72,innerWidth/innerHeight,.05,100);camera.position.set(0,1.65,0);
+ rig=new THREE.Group();rig.add(camera);scene.add(rig);rig.position.set(0,0,5);
+ renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,1.7));renderer.setSize(innerWidth,innerHeight);renderer.xr.enabled=true;renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;document.body.appendChild(renderer.domElement);
+ scene.add(new THREE.HemisphereLight(0x9bc7c4,0x111411,1.05));
+ const moon=new THREE.DirectionalLight(0x9bc9d0,.75);moon.position.set(-5,12,4);scene.add(moon);
+ const ground=new THREE.Mesh(new THREE.PlaneGeometry(180,180),new THREE.MeshStandardMaterial({color:0x101816,roughness:1}));ground.rotation.x=-Math.PI/2;ground.position.y=-.04;scene.add(ground);
+ for(let i=0;i<90;i++){const x=(Math.random()-.5)*65,z=(Math.random()-.5)*75;if(Math.abs(x)<3&&z> -8&&z<10)continue;makeTree(x,z,.65+Math.random()*.8)}
+ for(let i=0;i<30;i++)addRock((Math.random()-.5)*48,(Math.random()-.5)*55,.25+Math.random()*.8);
+ const path=new THREE.Mesh(new THREE.PlaneGeometry(4,65),new THREE.MeshStandardMaterial({color:0x1b2520,roughness:1}));path.rotation.x=-Math.PI/2;path.position.set(0,.005,-18);scene.add(path);
+ createMonster();
+ flashlight=new THREE.SpotLight(0xc9ffff,30,18,Math.PI/7,.45,1.4);flashlight.position.set(0,0,0);flashlight.target.position.set(0,0,-1);camera.add(flashlight);camera.add(flashlight.target);
+ makeHUD();
+ const vrButton=VRButton.createButton(renderer);vrButton.style.position='static';vrButton.style.margin='0';$('vrslot').appendChild(vrButton);
+ renderer.xr.addEventListener('sessionstart',()=>{vr=true;$('status').textContent='VR CONNECTED • GRIP + MOVE HANDS TO PUSH';$('cross').style.display='none';});
+ renderer.xr.addEventListener('sessionend',()=>{vr=false;$('status').textContent='DESKTOP MODE • WASD TO MOVE';$('cross').style.display='block'});
+ renderer.xr.addEventListener('sessionstart',()=>{for(let i=0;i<2;i++){const c=renderer.xr.getController(i);const hand=new THREE.Mesh(new THREE.SphereGeometry(.09,8,8),new THREE.MeshStandardMaterial({color:0x9debea,emissive:0x235b5b}));c.add(hand);scene.add(c);controllers[i]=c}});
+ addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+ addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='ShiftLeft')monsterSpeed=2.35});
+ addEventListener('keyup',e=>{keys[e.code]=false;if(e.code==='ShiftLeft')monsterSpeed=1.45});
+ addEventListener('mousemove',e=>{if(!vr&&document.pointerLockElement===renderer.domElement){rig.rotation.y-=e.movementX*.002;camera.rotation.x=clamp(camera.rotation.x-e.movementY*.002,-1.25,1.25)}});
+ renderer.domElement.addEventListener('click',()=>{if(started&&!vr)renderer.domElement.requestPointerLock?.()});
+ renderer.setAnimationLoop(animate);
+}
+function updateDesktop(dt){
+ const forward=new THREE.Vector3(0,0,-1).applyQuaternion(rig.quaternion);forward.y=0;forward.normalize();const right=new THREE.Vector3().crossVectors(forward,new THREE.Vector3(0,1,0)).normalize();
+ const speed=keys.ShiftLeft?5.4:3.1;const move=new THREE.Vector3();
+ if(keys.KeyW||keys.ArrowUp)move.add(forward);if(keys.KeyS||keys.ArrowDown)move.sub(forward);if(keys.KeyD||keys.ArrowRight)move.add(right);if(keys.KeyA||keys.ArrowLeft)move.sub(right);
+ if(move.lengthSq())rig.position.addScaledVector(move.normalize(),speed*dt);
+}
+function updateVR(frame){
+ const session=renderer.xr.getSession();if(!session||!frame)return;const ref=renderer.xr.getReferenceSpace();
+ for(const source of session.inputSources){if(!source.gripSpace||!source.gamepad)continue;const pose=frame.getPose(source.gripSpace,ref);if(!pose)continue;
+ const p=pose.transform.position;const now=new THREE.Vector3(p.x,p.y,p.z);const grip=source.gamepad.buttons?.[1]?.pressed||source.gamepad.buttons?.[0]?.pressed;const id=source.handedness||'hand';
+ const old=prevHands.get(id);if(grip&&old){const delta=now.clone().sub(old);if(delta.length()<.25){rig.position.x-=delta.x*.95;rig.position.z-=delta.z*.95;}}
+ prevHands.set(id,now);
+ }
+}
+function animate(time,frame){
+ const dt=Math.min(clock.getDelta(),.05);if(!started){renderer.render(scene,camera);return}
+ elapsed+=dt;if(!vr)updateDesktop(dt);else updateVR(frame);
+ const target=new THREE.Vector3(rig.position.x,0,rig.position.z);const toPlayer=target.sub(monster.position);const dist=toPlayer.length();
+ if(dist>1.05){toPlayer.normalize();monster.position.addScaledVector(toPlayer,monsterSpeed*dt);monster.lookAt(rig.position.x,0,rig.position.z);monster.position.y=Math.sin(elapsed*5)*.045}
+ else if(!caught){caught=true;drawHUD('IT FOUND YOU','RESTART THE FOREST');$('status').textContent='CAUGHT • RELOAD TO TRY AGAIN';if(!vr){screen.style.display='grid';$('sub').textContent='YOU WERE FOUND';$('hint').textContent='The forest is still waiting.';start.textContent='RESTART';start.disabled=false}}
+ const pulse=1+Math.sin(elapsed*5)*.06;monster.scale.set(pulse,1,pulse);
+ renderer.render(scene,camera);
+}
+async function boot(){
+ try{
+ setLoad(12,'LOADING 3D ENGINE...');await new Promise(r=>setTimeout(r,100));
+ init();setLoad(58,'BUILDING THE FOREST...');await new Promise(r=>setTimeout(r,120));
+ setLoad(82,'WAKING SOMETHING UP...');await new Promise(r=>setTimeout(r,100));
+ setLoad(100,'READY');start.disabled=false;start.textContent='ENTER THE FOREST';
+ }catch(e){errorBox.textContent='Could not start: '+(e?.message||e);loadtext.textContent='LOAD FAILED';}
+}
+start.addEventListener('click',()=>{if(caught){location.reload();return}started=true;screen.style.display='none';drawHUD('FIND THE WAY OUT','GRIP + MOVE TO PUSH • WASD ON DESKTOP')});
+boot();
+</script>
+</body></html>
